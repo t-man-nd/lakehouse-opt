@@ -22,6 +22,8 @@ __pycache__/
 artifacts/
 spark-warehouse/
 *.log
+logs/
+.tools/
 docs/b3_fixture_run.json
 docs/b3_test_results.xml
 # Lakehouse tables and generated scratch (real TLC lane)

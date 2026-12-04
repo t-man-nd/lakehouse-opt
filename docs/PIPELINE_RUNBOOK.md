@@ -50,6 +50,63 @@ Every step is idempotent: re-running skips Bronze batches already ingested (by `
 which embeds the file hash), skips Silver batches already in `ops/silver_batch_log`, does
 nothing if the CDC feed was applied, and rebuilds Gold from the current Silver snapshot.
 
+### Live pipeline logs
+
+Each run prints timestamped events with a unique `run_id`, step name, event type,
+status, duration and processing metrics. Existing Python prints from the stages
+are included with the current step's name. Long steps emit `STEP_RUNNING` every
+30 seconds; this means the runner is active, not a percentage-complete estimate.
+
+Every run keeps its own directory (never overwritten):
+
+```text
+logs/<run_id>/
+  pipeline.log   readable events, including Python stage output
+  events.jsonl   one structured JSON event per line, flushed immediately
+  run.json       atomic progress snapshot, updated before and after each step
+  RESULTS.md     final human-readable results
+```
+
+`STEP_START` describes the operation. `STEP_RESULT` records returned counts,
+versions, rejection reasons, reconciliation checks and merge metrics. Batch
+messages distinguish ingested/skipped work; Silver's returned batch list also
+includes historical batches. Full step results remain in `run.json`, including
+analytical arrays omitted from the terminal summary.
+
+On failure, logs include the failing phase, exception and traceback; subsequent
+steps are marked `SKIPPED`. Initialization errors are recorded even if Spark
+never starts. Ctrl+C records `INTERRUPTED` and exits with code 130. A hard process
+kill may leave the last snapshot `RUNNING`, with earlier flushed events available.
+Spark JVM/native messages still use Spark's own logging and terminal output;
+they are not captured by the Python stage-output redirect.
+
+The final reports are also copied to the existing `docs/pipeline_run*.json` and
+`docs/RESULTS*.md` paths for compatibility. These latest-run copies are overwritten;
+the independent archives above preserve previous runs. `logs/` is ignored by Git.
+
+```powershell
+# Optional custom log root and more frequent progress messages:
+.venv/Scripts/python.exe lakehouse_pipeline.py --log-dir logs --heartbeat-seconds 10
+
+# Follow the readable log from another PowerShell terminal:
+$run = Get-ChildItem logs -Directory | Sort-Object Name | Select-Object -Last 1
+Get-Content -LiteralPath (Join-Path $run.FullName 'pipeline.log') -Wait
+```
+
+To preview the logging flow on a machine without Spark/Hadoop, replay the saved
+development-run results. This executes the real logging runner with substituted
+stage functions, not ETL. Every event and snapshot is marked `REPLAY_DEMO`, and
+outputs stay in `artifacts/logging-replay-demo/`:
+
+```powershell
+.venv/Scripts/python.exe scripts/demo_pipeline_logging.py
+.venv/Scripts/python.exe scripts/demo_pipeline_logging.py --fail-step silver
+```
+
+The second command deliberately exits with code 1 and demonstrates the traceback
+and skipped downstream steps. The archived run timings measure the replay only;
+row counts and version numbers come from `docs/pipeline_run_tlc_dev.json`.
+
 ## 3. Step outputs
 
 | Step | Delta tables written | Evidence file |
